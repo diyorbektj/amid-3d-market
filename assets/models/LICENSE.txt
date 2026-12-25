@@ -1,0 +1,18 @@
+Character models (Casual_Male, Casual_Female, Casual2_Male, Casual2_Female, Casual3_Male, Casual3_Female .glb)
+Source: "Ultimate Animated Character Pack" (Nov 2019) by Quaternius, https://quaternius.com/packs/ultimatedanimatedcharacter.html
+GLB conversion fetched from https://wellmota.github.io/tutory-personagens/quaternius-uac/
+License: CC0 1.0 Universal (Public Domain Dedication) https://creativecommons.org/publicdomain/zero/1.0/
+Attribution not required; credit: Quaternius (https://www.patreon.com/quaternius).
+Clips used: Idle, Walk (also present: Walk_Carry, Run, etc.).
+
+Realistic NPC models (Grab3d_Man_TShirt, Grab3d_Guitarist, Grab3d_Hoodie_Teen, Grab3d_Female_Athlete, Grab3d_Female_Mechanic .glb)
+Source: Grab3D, https://grab3d.com/models/characters/ (rigged versions: man-in-t-shirt, guitarist, hoodie-teen, female-athlete, female-mechanic)
+License: CC0 1.0 Universal (Public Domain Dedication), see https://grab3d.com/license/ — attribution not required.
+Modified 2026-12-18: simplified to ~24k triangles, textures resized to 1024 px and converted to WebP (gltf-transform 4.5.1 optimize).
+Clips included: walk, run. The Idle pose is generated in code (index.html, loadHumans).
+
+Tajik characters (Tj_Staff_M, Tj_Staff_F, Tj_Elder, Tj_Atlas_W .glb) — built 2026-12-18 in Blender by tools/characters/*.py
+Bases (CC0, grab3d.com): man-in-t-shirt (Tj_Staff_M, Tj_Elder), business-woman (Tj_Staff_F), woman-in-sweater (Tj_Atlas_W).
+Added garments (store uniform: white shirt, grey vest with lime stripe, cap; chapan robe, kamarband belt, toqi skullcap;
+atlas kurta, headscarf) are original geometry. Chapan/atlas/toqi/belt textures are crops of AI reference images generated
+for this project (Higgsfield Soul 2.0, 2026-12-18), stored in tools/characters/tex/.
