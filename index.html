@@ -24,6 +24,7 @@ input,textarea{font:inherit}
 #ldFail p{margin:0;max-width:34em}#ldFail p+p{opacity:.8;font-size:15px}
 .ld-bar{width:200px;height:4px;background:#3B4046;border-radius:2px;overflow:hidden}
 .ld-bar i{display:block;height:100%;width:40%;background:#8DC63F;animation:ld 1.1s infinite ease-in-out}
+.ld-bar i.det{animation:none;margin-left:0;transition:width .2s}
 @keyframes ld{0%{margin-left:-40%}100%{margin-left:100%}}
 /* top bar */
 #top{position:fixed;top:0;left:0;right:0;z-index:20;pointer-events:none;display:flex;flex-direction:column;gap:6px}
@@ -938,25 +939,43 @@ const TPL_URL = 'assets/products/products.glb';
 const FRUIT_TINT = { fr_apple_g: '#B8E07A', fr_apple_r: '#E04A3C', mt_chicken: '#FFE2CE', mt_legs: '#FFE2CE', mt_fillet: '#FFE4D4' };   // albedo multipliers: one shared (pale) f_apple per apple colour; chilled poultry warmed so it does not wash out under the store lights
 let fruitMat = null, handFruitMat = null;   // shared material of the `__fruit` parts (GLB baseColor + normal atlas); built from the first fruit mesh's glTF material
 const getHandFruitMat = () => handFruitMat || (handFruitMat = Object.assign(fruitMat.clone(), { transparent: true }));
-const TPL_IDLE = 15000, TPL_CAP = 60000;   // give up only when no bytes arrive for TPL_IDLE, or after TPL_CAP in all
-function setLoadPct(loaded, total) { const el = document.getElementById('ldPct'); if (el) el.textContent = total > 0 ? Math.min(100, Math.round(loaded / total * 100)) + '%' : (loaded / 1048576).toFixed(1) + ' MB'; }
-async function loadProductTemplates() {   // network phase is raced against a timeout; the apply phase is synchronous and only runs if the load won (a late result cannot half-apply)
-  let late = false, idle, cap, fail;
-  const timeout = new Promise((_, rej) => { fail = why => { late = true; rej(new Error(why)); }; });
-  const bump = () => { clearTimeout(idle); idle = setTimeout(() => fail('timeout: no data for ' + TPL_IDLE / 1000 + ' s'), TPL_IDLE); }, stop = () => { clearTimeout(idle); clearTimeout(cap); };
-  cap = setTimeout(() => fail('timeout ' + TPL_CAP / 1000 + ' s'), TPL_CAP); bump();
-  const net = (async () => {
-    let tj = null;
-    try { tj = await (await fetch('assets/products/templates.json')).json(); } catch (e) { console.warn('templates.json failed:', e && e.message); }
-    const gl = await new GLTFLoader().loadAsync(TPL_URL, ev => { if (late) return; if (ev.lengthComputable && ev.loaded >= ev.total) clearTimeout(idle); else bump(); setLoadPct(ev.loaded, ev.lengthComputable ? ev.total : 0); });
-    return { tj, gl };
-  })();
-  net.catch(() => {});
+const TPL_IDLE = 30000;   // give up on a download only when no bytes arrive for this long; there is no cap on the total time
+const LOADS = {};   // boot downloads by url: { got, total } in bytes on the wire (total 0 = unknown)
+function showLoadPct() {
+  const el = document.getElementById('ldPct'), bar = document.querySelector('.ld-bar i'); if (!el || !bar) return;
+  const all = Object.values(LOADS), got = all.reduce((a, p) => a + p.got, 0), total = all.every(p => p.total) ? all.reduce((a, p) => a + p.total, 0) : 0, mb = v => (v / 1048576).toFixed(1);
+  const pct = total ? Math.min(100, Math.round(got / total * 100)) : 0;
+  el.textContent = total ? mb(Math.min(got, total)) + ' / ' + mb(total) + ' MB · ' + pct + '%' : mb(got) + ' MB';
+  bar.classList.toggle('det', !!total); bar.style.width = total ? pct + '%' : '';
+}
+// fetch with the stall rule. prog (optional) feeds the loading screen; raw = the unpacked file size: with gzip, Content-Length counts packed bytes while the reader yields unpacked ones
+async function fetchBytes(url, prog, raw = 0) {
+  const ctl = new AbortController(); let idle;
+  const bump = () => { clearTimeout(idle); idle = setTimeout(() => ctl.abort(new Error('timeout: no data for ' + TPL_IDLE / 1000 + ' s')), TPL_IDLE); };
   try {
-    const r = await Promise.race([net, timeout]);
-    stop(); const el = document.getElementById('ldPct'); if (el) el.textContent = '';
-    return applyProductTemplates(r.tj, r.gl);
-  } catch (e) { stop(); late = true; setLoadPct(0, 0); const el = document.getElementById('ldPct'); if (el) el.textContent = ''; console.warn('product templates failed, using procedural shapes:', e && e.message); return false; }
+    bump();
+    const r = await fetch(url, { signal: ctl.signal }); if (!r.ok) throw new Error('HTTP ' + r.status);
+    const len = +r.headers.get('Content-Length') || 0, enc = r.headers.get('Content-Encoding'), full = enc && enc !== 'identity' ? Math.max(len, raw) : len;
+    if (prog) prog.total = len;
+    const rd = r.body.getReader(), chunks = []; let n = 0;
+    for (;;) {
+      const { done, value } = await rd.read(); if (done) break;
+      bump(); chunks.push(value); n += value.length;
+      if (prog) { prog.got = len ? Math.min(1, n / full) * len : n; showLoadPct(); }
+    }
+    if (prog) { if (len) prog.got = len; else prog.total = prog.got; showLoadPct(); }
+    return await new Blob(chunks).arrayBuffer();
+  } finally { clearTimeout(idle); }
+}
+async function fetchGLB(url, raw) {
+  const prog = LOADS[url] = { got: 0, total: 0 };
+  try { return await new GLTFLoader().parseAsync(await fetchBytes(url, prog, raw), url.slice(0, url.lastIndexOf('/') + 1)); }
+  catch (e) { if (prog.total) prog.got = prog.total; else delete LOADS[url]; showLoadPct(); throw e; }   // a failed file counts as finished
+}
+async function loadProductTemplates() {   // network phase only: resolves to { tj, gl }, or null on failure; applyProductTemplates runs later, only on a complete result
+  const json = fetchBytes('assets/products/templates.json').then(b => JSON.parse(new TextDecoder().decode(b))).catch(e => { console.warn('templates.json failed:', e && e.message); return null; });
+  try { const gl = await fetchGLB(TPL_URL, 10814376); return { tj: await json, gl }; }
+  catch (e) { console.warn('product templates failed, using procedural shapes:', e && e.message); return null; }
 }
 // printed-face aspect (w / h) where the label bounding box overstates it: chamfered carton and tin faces, a box whose depth exceeds its printed width
 const TPL_AR = { t_carton1: .26, t_giftbox: .575, t_teabox: .4, t_flow_bar: 3.9, t_soap_bar: 2.6, t_soft_pack: 2.1, t_trigger: .76, t_feeder: 2.1 };
@@ -2934,21 +2953,13 @@ function buildExterior() {
   EXT.add(OLD_STREET); eflush(OLD_STREET);
 }
 
-/* ---- street from assets/exterior/exterior.glb: loaded after the store is up; on failure the stand-in street above stays ---- */
+/* ---- street from assets/exterior/exterior.glb: downloaded together with the products, built after the store; on failure the stand-in street above stays ---- */
 const EXT_URL = 'assets/exterior/exterior.glb';
 const OLD_STREET = new THREE.Group(), CARS = [], extStatic = [];   // extStatic: [x, z, ry, w, d] blob shadows of trees and parked cars
 let EXM = null, extBlobs = null;
 const LOT_BOXES = [], LODS = [], lodAt = { x: 1e9, z: 1e9 };   // LOT_BOXES: solids[] indices of the three lot cars
-function loadExterior() {   // same stall rule as the product templates: give up only when no bytes arrive for TPL_IDLE, or after TPL_CAP
-  return new Promise(done => {
-    let over = false, idle, cap;
-    const end = () => { over = true; clearTimeout(idle); clearTimeout(cap); };
-    const fail = why => { if (over) return; end(); console.warn('exterior.glb failed, keeping the procedural street:', why); done(false); };
-    const bump = () => { clearTimeout(idle); idle = setTimeout(() => fail('timeout: no data for ' + TPL_IDLE / 1000 + ' s'), TPL_IDLE); };
-    cap = setTimeout(() => fail('timeout ' + TPL_CAP / 1000 + ' s'), TPL_CAP); bump();
-    new GLTFLoader().loadAsync(EXT_URL, ev => { if (over) return; if (ev.lengthComputable && ev.loaded >= ev.total) clearTimeout(idle); else bump(); })
-      .then(gl => { if (over) return; end(); try { buildStreet(gl); done(true); } catch (e) { console.warn('street build failed, keeping the procedural street:', e && e.message); done(false); } }, e => fail(e && e.message));
-  });
+function loadExterior() {   // network phase only: resolves to the glTF, or null on failure; buildStreet runs after buildStore
+  return fetchGLB(EXT_URL, 1763144).catch(e => { console.warn('exterior.glb failed, keeping the procedural street:', e && e.message); return null; });
 }
 function buildStreet(gl) {   // synchronous; the scene, the collision boxes and the stand-in street change only at the very end
   const G = new THREE.Group(), X = ENT.x, Z = LOT_Z, young = [], cars = [], blobList = [], leaves = [];
@@ -4919,18 +4930,20 @@ $('#viewBtn').addEventListener('click', e => { toggleView(); e.currentTarget.blu
 applyStatic(); updateHud(); placeHand();
 setTimeout(async () => {
   try {
-    TPL_OK = await loadProductTemplates();
+    const [prod, ext] = await Promise.all([loadProductTemplates(), loadExterior()]);   // both downloads run in parallel; the store opens only when both have finished
+    TPL_OK = prod ? applyProductTemplates(prod.tj, prod.gl) : false;
     buildStore(); built = true;
     if (DEBUG) debugSolids();
     bakeEnv(); applyQuality(); spawnNPCs(isTouchDev ? 12 : 18); setNPCCount(quality === 'high' ? 18 : 10); initLiving(); initBlobs(); buildMinimap();
-    loadHumans().then(ok => { if (ok) upgradeNPCs(); else console.warn('NPC humans unavailable; keeping procedural shoppers'); }).catch(e => console.warn('NPC humans failed', e))
-      .then(() => loadStaffAndPlayer()).catch(e => console.warn('staff/player models failed', e));
     pickAll = pickObjs.concat(occluders); occSet = new Set(occluders);
     ZONES = ZONE_ORDER.filter(id => DEPTLOC[id]).map(id => ({ id })); renderChips();
     syncShelves(); updateHand(); applyCamera();
+    // the street needs the store, initBlobs() and the scene; bakeEnv() hides EXT while capturing, so building the street after it leaves the env map unchanged
+    if (ext) try { buildStreet(ext); } catch (e) { console.warn('street build failed, keeping the procedural street:', e && e.message); }
     $('#loading').classList.add('done'); setTimeout(showHint, 800);
     frame();
-    loadExterior();   // street assets: never blocks start-up
+    loadHumans().then(ok => { if (ok) upgradeNPCs(); else console.warn('NPC humans unavailable; keeping procedural shoppers'); }).catch(e => console.warn('NPC humans failed', e))
+      .then(() => loadStaffAndPlayer()).catch(e => console.warn('staff/player models failed', e));
     if (new URLSearchParams(location.search).has('present')) setTimeout(presStart, 900);   // ?present: start the presentation once the store is up
     setTimeout(() => console.log('FPS estimate over 5 s:', (fpsN / 5).toFixed(1), '| quality', quality, '| pixelRatio', renderer.getPixelRatio()), 5000);
   } catch (err) { console.error(err); $('.ld-sub').textContent = 'Error: ' + err.message; }
