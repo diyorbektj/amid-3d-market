@@ -945,7 +945,7 @@ function showLoadPct() {
   const el = document.getElementById('ldPct'), bar = document.querySelector('.ld-bar i'); if (!el || !bar) return;
   const all = Object.values(LOADS), got = all.reduce((a, p) => a + p.got, 0), total = all.every(p => p.total) ? all.reduce((a, p) => a + p.total, 0) : 0, mb = v => (v / 1048576).toFixed(1);
   const pct = total ? Math.min(100, Math.round(got / total * 100)) : 0;
-  el.textContent = total ? mb(Math.min(got, total)) + ' / ' + mb(total) + ' MB · ' + pct + '%' : mb(got) + ' MB';
+  el.textContent = total && pct >= 100 ? (lang === 'ru' ? 'Подготовка магазина…' : 'Мағоза омода мешавад…') : total ? mb(Math.min(got, total)) + ' / ' + mb(total) + ' MB · ' + pct + '%' : mb(got) + ' MB';   // after the bytes: parsing and building still take a few seconds
   bar.classList.toggle('det', !!total); bar.style.width = total ? pct + '%' : '';
 }
 // fetch with the stall rule. prog (optional) feeds the loading screen; raw = the unpacked file size: with gzip, Content-Length counts packed bytes while the reader yields unpacked ones
@@ -956,7 +956,7 @@ async function fetchBytes(url, prog, raw = 0) {
     bump();
     const r = await fetch(url, { signal: ctl.signal }); if (!r.ok) throw new Error('HTTP ' + r.status);
     const len = +r.headers.get('Content-Length') || 0, enc = r.headers.get('Content-Encoding'), full = enc && enc !== 'identity' ? Math.max(len, raw) : len;
-    if (prog) prog.total = len;
+    if (prog) prog.total = len || raw;   // no Content-Length: the reader yields unpacked bytes, so the known unpacked size is the total
     const rd = r.body.getReader(), chunks = []; let n = 0;
     for (;;) {
       const { done, value } = await rd.read(); if (done) break;
